@@ -2,13 +2,13 @@
 """Rebuild index.html from AtGames' package feed."""
 import datetime, html, json, os, re, time, unicodedata, urllib.error, urllib.request
 
-FEED = "https://pinballtables.pages.dev/api/packages"
+FEED = "https://retro-api.atgames.net/api/store/v2/lu_apps/packages"
 
 # The feed marks these unreleased, so they are added by hand.
 REMOVED = ["Williams™ Pinball: World Cup Soccer", "MY LITTLE PONY Pinball"]
 
 def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 table-list"})
+    req = urllib.request.Request(url, headers={"User-Agent": "table-list", "Accept": "application/json"})
     for wait in (15, 45, 90, None):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
