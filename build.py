@@ -72,8 +72,13 @@ def main():
     def tile(name):
         label, colors = next(((s, c) for s, pattern, c in SERIES if re.search(pattern, name)), ("Pinball pack", "#4b5b78,#2b3448"))
         a, b = colors.split(",")
-        return (f'<li data-s="{html.escape(name)}" style="--a:{a}"><em aria-hidden="true">{label[0]}</em>'
-                f'<span><b>{html.escape(name)}</b><small>{label}</small></span></li>')
+        tables = contents.get(name, [])
+        head = f'<em aria-hidden="true">{label[0]}</em><span><b>{html.escape(name)}</b><small>{label}</small></span>'
+        if tables:
+            head = (f'<details><summary>{head.replace("</small>", f", {len(tables)} tables</small>")}</summary>'
+                    f'<ul>{"".join(f"<li>{html.escape(t)}</li>" for t in tables)}</ul></details>')
+        search = html.escape("|".join([name, *tables]))
+        return f'<li data-s="{search}" style="--a:{a}">{head}</li>'
 
     letters = {}
     for k in sorted(set(rows) - packs, key=lambda k: natural(rows[k])):
@@ -83,6 +88,9 @@ def main():
     def group(label, items):
         return f'<div class="group"><h3>{label}</h3><ul>{"".join(items)}</ul></div>'
 
+    # Checked by hand against AtGames' pack descriptions; a pack missing here shows without its tables.
+    with open("packs.json", encoding="utf-8") as f:
+        contents = json.load(f)
     order = [s for s, _, _ in SERIES]
     def by_series(k):
         return next((i for i, (_, p, _) in enumerate(SERIES) if re.search(p, rows[k])), len(order)), natural(rows[k])
@@ -160,7 +168,16 @@ h3{font-weight:800;font-size:1.05rem;margin:24px 0 10px;padding-left:4px;color:v
 ul{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
 li{background:var(--card);border:1px solid var(--rim);border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
 li b{font-weight:600;font-size:1rem}
-.tiles li{flex-direction:row;align-items:center;gap:14px;padding:14px}
+.tiles{align-items:start}
+.tiles>li{padding:14px;min-height:80px;justify-content:center}
+.tiles>li:not(:has(details)),summary{display:flex;flex-direction:row;align-items:center;gap:14px}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";flex:none;margin-left:auto;width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;rotate:45deg;opacity:.7}
+details[open] summary::after{rotate:225deg}
+summary:focus-visible{outline:2px solid currentColor;outline-offset:4px;border-radius:8px}
+details ul{display:block;margin-top:12px;border-top:1px solid rgb(127 127 127/.35);padding-top:6px}
+details li{display:block;background:none;border:0;border-radius:0;padding:3px 0;font-size:.875rem}
 .tiles em{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;font:800 1.25rem Inter,sans-serif;background:color-mix(in srgb,var(--a) 70%,transparent);border:1px solid var(--rim)}
 .tiles span{display:flex;flex-direction:column;gap:2px;min-width:0}
 .tiles small{color:var(--muted);font-size:.8rem}
@@ -168,7 +185,7 @@ li.gone{background:rgb(0 0 0/.22);border-style:dashed}
 li.gone b{color:var(--muted)}
 li.gone small{color:#ff8a96;font-size:.8rem}
 @media (hover:hover){
- li:not(.gone):hover{background:rgb(255 255 255/.9);color:#121418;box-shadow:0 0 28px rgb(255 255 255/.25)}
+ li:not(.gone):not(details li):hover{background:rgb(255 255 255/.9);color:#121418;box-shadow:0 0 28px rgb(255 255 255/.25)}
  .tiles li:hover em{background:var(--a);color:#fff}
  .tiles li:hover small{color:#4a5060}
 }
@@ -189,7 +206,7 @@ footer{border-top:1px solid var(--rim);background:rgb(0 0 0/.25);padding:24px 0 
 {{BODY}}
 <p id="none" hidden>No tables match your search.</p>
 </main>
-<footer><div class="wrap">Unofficial fan list, not affiliated with AtGames. Pack contents are not listed, and built-in tables may be missing.</div></footer>
+<footer><div class="wrap">Unofficial fan list, not affiliated with AtGames. Built-in tables may be missing.</div></footer>
 <script>
 const q = document.getElementById("q"), none = document.getElementById("none");
 const norm = t => t.normalize("NFKD").toLowerCase().replace(/[^a-z0-9|]/g, "");
@@ -200,13 +217,20 @@ q.addEventListener("input", () => {
     let n = 0;
     for (const group of section.querySelectorAll(".group")) {
       let g = 0;
-      for (const li of group.querySelectorAll("li")) {
+      for (const li of group.querySelectorAll(":scope > ul > li")) {
         li.hidden = !norm(li.dataset.s).includes(want);
+        // Open a pack when the match is one of its tables rather than its name.
+        const details = li.querySelector("details");
+        if (details) {
+          const [name, ...tables] = norm(li.dataset.s).split("|");
+          details.open = !!want && !name.includes(want) && tables.some(t => t.includes(want));
+        }
         if (!li.hidden) g++;
       }
       group.hidden = !g;
       n += g;
     }
+    section.querySelector("h2 span").textContent = n;
     section.hidden = !n;
     total += n;
   }
