@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Rebuild index.html from AtGames' package feed."""
-import datetime, html, json, os, re, time, unicodedata, urllib.error, urllib.request
+"""Rebuild index.html from AtGames' package feed, looking up new packs on atgames.us."""
+import datetime, html, json, re, time, unicodedata, urllib.error, urllib.request
 
 FEED = "https://retro-api.atgames.net/api/store/v2/lu_apps/packages"
+SHOP = "https://www.atgames.us/products.json?limit=250&page={}"
 
 # The feed marks these unreleased, so they are added by hand.
 REMOVED = ["Williams™ Pinball: World Cup Soccer", "MY LITTLE PONY Pinball"]
@@ -51,6 +52,70 @@ def releases():
     return rows, packs
 
 
+def tables_in(description):
+    """The tables a store description lists, or [] unless the list is unmistakable.
+
+    A wrong list is worse than none, so the names must sit under a "Tables included" style
+    heading and their number must match the count the description states.
+    """
+    text = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"(?i)<(br|/p|/li|/h\d|/div|/tr)[^>]*>", "\n", description or "")))
+    lines = [" ".join(line.split()) for line in text.split("\n")]
+    lines = [line for line in lines if line]
+    stated = re.search(r"\b(\d{1,2}) (?:[\w'.™®-]+ ){0,4}?tables\b", " ".join(lines))
+    heading = re.compile(r"(?i)^(tables included|in this pack|.{0,40}pinball pack \d+ includes):?$")
+    start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
+    if not stated or start is None:
+        return []
+    names = []
+    for line in lines[start + 1:]:
+        if len(line) > 60 or line in names or "©" in line or re.match(r"(Game Code|Created|Content|Images|You can|Start)", line):
+            break
+        names.append(line)
+    return names if len(names) == int(stated[1]) else []
+
+
+def look_up(names):
+    """Find the tables of packs that packs.json does not have yet."""
+    wanted = {key(name): name for name in names}
+    found = {}
+    for page in range(1, 10):
+        products = get(SHOP.format(page))["products"]
+        for p in products:
+            handle = p["handle"]
+            if not re.search(r"l4k|lk4|4k-only|4k-pinball-only", handle):
+                continue
+            number = re.match(r"zaccaria-pinball-pack-(\d+)", handle)
+            k = key(f"Legends 4K Pinball Pack {number[1]}" if number else p["title"])
+            if k in wanted and (tables := tables_in(p["body_html"])):
+                found[wanted[k]] = tables
+        if len(products) < 250:
+            break
+    return found
+
+
+def pack_contents(names):
+    """packs.json, topped up from the store when a pack is missing from it."""
+    with open("packs.json", encoding="utf-8") as f:
+        stored = json.load(f)
+    have = {key(name) for name in stored}
+    missing = [name for name in names if key(name) not in have]
+    if missing:
+        try:
+            found = look_up(missing)
+        except Exception as e:  # The list itself must still update when the store is unreachable.
+            print(f"::warning::Could not read the store: {e}")
+            found = {}
+        if found:
+            stored.update(found)
+            with open("packs.json", "w", encoding="utf-8") as f:
+                json.dump(stored, f, ensure_ascii=False, indent=1)
+            print("Added tables for:", ", ".join(found))
+        for name in missing:
+            if name not in found:
+                print(f"::warning::Tables not listed yet, add to packs.json: {name}")
+    return {key(name): tables for name, tables in stored.items()}
+
+
 def main():
     rows, packs = releases()
     removed = {key(name) for name in REMOVED}
@@ -65,12 +130,16 @@ def main():
     def series(name):
         return next((label for label, pattern in SERIES if re.search(pattern, name)), "Other")
 
-    # Checked by hand against AtGames' pack descriptions; a pack missing here shows without its tables.
-    with open("packs.json", encoding="utf-8") as f:
-        contents = json.load(f)
+    pack_names = sorted((rows[k] for k in packs), key=natural)
+    contents = pack_contents(pack_names)
+    # "(upcoming)" comes off a pack's table once the feed lists it as released.
+    released = set(rows) - packs - removed
+
+    def tables(name):
+        return [t.removesuffix(" (upcoming)") if key(t) in released else t for t in contents.get(key(name), [])]
+
     data = {
-        "packs": [{"n": n, "s": series(n), "t": contents.get(n, [])}
-                  for n in sorted((rows[k] for k in packs), key=natural)],
+        "packs": [{"n": n, "s": series(n), "t": tables(n)} for n in pack_names],
         "singles": [{"n": rows[k], "x": k in removed}
                     for k in sorted(set(rows) - packs, key=lambda k: natural(rows[k]))],
     }
@@ -79,11 +148,6 @@ def main():
 
     today = datetime.date.today()
     page = TEMPLATE.replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}").replace("{{DATA}}", blob)
-    # A new date alone is not a change, so "as of" stays the day the list last changed.
-    dateless = lambda text: re.sub(r"as of \w+ \d+, \d{4}", "", text)
-    if os.path.exists("index.html") and dateless(open("index.html", encoding="utf-8").read()) == dateless(page):
-        print("No change.")
-        return
     open("index.html", "w", encoding="utf-8").write(page)
     print(f"{len(packs)} packs, {singles} singles")
 
@@ -171,7 +235,7 @@ footer{border-top:3px solid var(--ink);padding-block:24px 48px;color:var(--muted
 <body>
 <header class="wrap">
 <h1>Legends 4KP Table List</h1>
-<p>Pinball releases in AtGames' package feed, as of {{DATE}}.</p>
+<p>Pinball releases in AtGames' package feed. Last checked {{DATE}}.</p>
 </header>
 <div class="wrap">
 <div class="tools">
