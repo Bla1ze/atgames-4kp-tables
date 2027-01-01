@@ -59,50 +59,26 @@ def main():
     if len(rows) < 100:
         raise SystemExit("The feed returned too little data; index.html was left alone.")
 
-    def natural(text):
-        return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text.lower())]
+    def natural(name):
+        return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name.lower())]
 
-    def row(k):
-        name = html.escape(rows[k])
-        gone = k in removed
-        note = "<small>No longer available (Removed Due To Licensing)</small>" if gone else ""
-        cls = ' class="gone"' if gone else ""
-        return f'<li{cls} data-s="{name}"><b>{name}</b>{note}</li>'
-
-    def tile(name):
-        label, colors = next(((s, c) for s, pattern, c in SERIES if re.search(pattern, name)), ("Pinball pack", "#4b5b78,#2b3448"))
-        a, b = colors.split(",")
-        tables = contents.get(name, [])
-        head = f'<em aria-hidden="true">{label[0]}</em><span><b>{html.escape(name)}</b><small>{label}</small></span>'
-        if tables:
-            head = (f'<details><summary>{head.replace("</small>", f", {len(tables)} tables</small>")}</summary>'
-                    f'<ul>{"".join(f"<li>{html.escape(t)}</li>" for t in tables)}</ul></details>')
-        search = html.escape("|".join([name, *tables]))
-        return f'<li data-s="{search}" style="--a:{a}">{head}</li>'
-
-    letters = {}
-    for k in sorted(set(rows) - packs, key=lambda k: natural(rows[k])):
-        first = rows[k][0].upper()
-        letters.setdefault(first if first.isalpha() else "#", []).append(row(k))
-
-    def group(label, items):
-        return f'<div class="group"><h3>{label}</h3><ul>{"".join(items)}</ul></div>'
+    def series(name):
+        return next((label for label, pattern in SERIES if re.search(pattern, name)), "Other")
 
     # Checked by hand against AtGames' pack descriptions; a pack missing here shows without its tables.
     with open("packs.json", encoding="utf-8") as f:
         contents = json.load(f)
-    order = [s for s, _, _ in SERIES]
-    def by_series(k):
-        return next((i for i, (_, p, _) in enumerate(SERIES) if re.search(p, rows[k])), len(order)), natural(rows[k])
-
-    singles = len(rows) - len(packs)
-    body = (f'<section id="packs"><h2>Packs <span>{len(packs)}</span></h2><div class="group"><ul class="tiles">'
-            + "".join(tile(rows[k]) for k in sorted(packs, key=by_series)) + "</ul></div></section>"
-            f'<section id="singles"><h2>Single tables <span>{singles}</span></h2>'
-            + "".join(group(letter, items) for letter, items in letters.items()) + "</section>")
+    data = {
+        "packs": [{"n": n, "s": series(n), "t": contents.get(n, [])}
+                  for n in sorted((rows[k] for k in packs), key=natural)],
+        "singles": [{"n": rows[k], "x": k in removed}
+                    for k in sorted(set(rows) - packs, key=lambda k: natural(rows[k]))],
+    }
+    singles = len(data["singles"])
+    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
 
     today = datetime.date.today()
-    page = TEMPLATE.replace("{{BODY}}", body).replace("{{SINGLES}}", str(singles)).replace("{{PACKS}}", str(len(packs))).replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}")
+    page = TEMPLATE.replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}").replace("{{DATA}}", blob)
     # A new date alone is not a change, so "as of" stays the day the list last changed.
     dateless = lambda text: re.sub(r"as of \w+ \d+, \d{4}", "", text)
     if os.path.exists("index.html") and dateless(open("index.html", encoding="utf-8").read()) == dateless(page):
@@ -112,15 +88,15 @@ def main():
     print(f"{len(packs)} packs, {singles} singles")
 
 
-# Pack tiles are colored and ordered by series.
+# Series shown on each pack card.
 SERIES = [
-    ("Williams", r"Williams", "#b3262e,#6d1220"),
-    ("Legends 4K", r"Legends 4K", "#1f5fc4,#14306b"),
-    ("Gottlieb", r"Gottlieb", "#a4620d,#5e3406"),
-    ("TAITO", r"TAITO", "#c2410c,#7a1f0b"),
-    ("Natural History", r"Natural History", "#1d7a52,#0d442f"),
-    ("Dr. Seuss", r"Seuss", "#0f7c94,#0a4456"),
-    ("Licensed", r"Universal|Jurassic|DreamWorks|South Park|Star Trek|Tomb Raider|Godzilla|Gearbox", "#6b3fb5,#35206b"),
+    ("Williams", r"Williams"),
+    ("Legends 4K", r"Legends 4K"),
+    ("Gottlieb", r"Gottlieb"),
+    ("TAITO", r"TAITO"),
+    ("Natural History", r"Natural History"),
+    ("Dr. Seuss", r"Seuss"),
+    ("Licensed", r"Universal|Jurassic|DreamWorks|South Park|Star Trek|Tomb Raider|Godzilla|Gearbox"),
 ]
 
 
@@ -141,101 +117,108 @@ TEMPLATE = """<!doctype html>
 <meta property="og:image:alt" content="Legends 4KP Table List">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@500&display=swap">
 <style>
-:root{color-scheme:dark;--card:rgb(255 255 255/.09);--rim:rgb(255 255 255/.18);--muted:#c3cbdd}
+:root{color-scheme:dark;--ink:#f1ede4;--bg:#0e0e0e;--muted:#9c978d;--rule:#2b2b2b;--orange:#ff5a1f}
 *{box-sizing:border-box}
-body{margin:0;background:#0c0e14;color:#fff;font:600 15px/1.4 Inter,system-ui,sans-serif}
-body::before{content:"";position:fixed;inset:-80px;z-index:-1;filter:blur(70px);background:
- radial-gradient(40% 38% at 12% 8%,#3f6fd1,transparent 70%),
- radial-gradient(36% 40% at 90% 22%,#8a4fd0,transparent 70%),
- radial-gradient(45% 40% at 70% 92%,#c2466e,transparent 70%),
- radial-gradient(40% 40% at 8% 80%,#17807f,transparent 70%),
- linear-gradient(#1e2230,#0a0c12)}
-.wrap{max-width:1120px;margin:auto;padding:0 24px}
-header{padding:56px 0 20px}
-h1{margin:0;font-weight:800;font-size:clamp(2.1rem,5.5vw,3.4rem);line-height:1.1;letter-spacing:-.025em}
-header p{margin:10px 0 0;color:var(--muted)}
-header strong{color:#fff}
-.bar{position:sticky;top:0;z-index:2;padding:12px 0}
-input{width:100%;font:inherit;padding:14px 22px;border:1px solid var(--rim);border-radius:99px;background:rgb(30 34 48/.55);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop-filter:blur(24px) saturate(1.4);color:#fff;box-shadow:0 10px 30px rgb(0 0 0/.3)}
-input::placeholder{color:var(--muted)}
-input:focus-visible{outline:2px solid #fff;outline-offset:2px}
-main{padding-bottom:40px;min-height:60vh}
-h2{font-weight:800;font-size:1.5rem;letter-spacing:-.015em;margin:36px 0 14px}
-h2 span{margin-left:8px;color:var(--muted);font-weight:600;font-size:1rem}
-h3{font-weight:800;font-size:1.05rem;margin:24px 0 10px;padding-left:4px;color:var(--muted)}
-ul{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
-li{background:var(--card);border:1px solid var(--rim);border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
-li b{font-weight:600;font-size:1rem}
-.tiles{align-items:start}
-.tiles>li{padding:14px;min-height:80px;justify-content:center}
-.tiles>li:not(:has(details)),summary{display:flex;flex-direction:row;align-items:center;gap:14px}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.4 "Space Grotesk",system-ui,sans-serif}
+.wrap{max-width:1040px;margin-inline:auto;padding-inline:24px}
+header{padding-block:56px 32px;text-align:center}
+h1{margin:0;font:400 clamp(40px,9vw,96px)/.95 "Archivo Black",sans-serif;text-transform:uppercase;letter-spacing:-.03em;text-wrap:balance}
+header p{margin:20px 0 0;color:var(--muted)}
+.tools{display:flex;flex-wrap:wrap;border-block:3px solid var(--ink)}
+input,button{font:inherit;color:inherit;background:none;border:0}
+input{flex:1;min-width:220px;padding:16px 0;font-size:20px}
+button{cursor:pointer;border-left:3px solid var(--rule);padding:14px 24px;text-transform:uppercase}
+button i{font-style:normal;margin-left:8px;opacity:.65}
+button[aria-pressed=true]{background:var(--orange);color:var(--bg)}
+:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+main{min-height:60vh;padding-bottom:56px}
+ol,ul{list-style:none;margin:0;padding:0}
+.packs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));align-items:start;border-left:3px solid var(--rule)}
+.card{border-right:3px solid var(--rule);border-bottom:3px solid var(--rule)}
+.head{display:flex;flex-direction:column;gap:6px;padding:20px;min-height:190px}
 summary{cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
-summary::after{content:"";flex:none;margin-left:auto;width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;rotate:45deg;opacity:.7}
-details[open] summary::after{rotate:225deg}
-summary:focus-visible{outline:2px solid currentColor;outline-offset:4px;border-radius:8px}
-details ul{display:block;margin-top:12px;border-top:1px solid rgb(127 127 127/.35);padding-top:6px}
-details li{display:block;background:none;border:0;border-radius:0;padding:3px 0;font-size:.875rem}
-.tiles em{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;font:800 1.25rem Inter,sans-serif;background:color-mix(in srgb,var(--a) 70%,transparent);border:1px solid var(--rim)}
-.tiles span{display:flex;flex-direction:column;gap:2px;min-width:0}
-.tiles small{color:var(--muted);font-size:.8rem}
-li.gone{background:rgb(0 0 0/.22);border-style:dashed}
-li.gone b{color:var(--muted)}
-li.gone small{color:#ff8a96;font-size:.8rem}
-@media (hover:hover){
- li:not(.gone):not(details li):hover{background:rgb(255 255 255/.9);color:#121418;box-shadow:0 0 28px rgb(255 255 255/.25)}
- .tiles li:hover em{background:var(--a);color:#fff}
- .tiles li:hover small{color:#4a5060}
+summary:hover,details[open]{background:#181818}
+.head b{font:400 21px/1.15 "Archivo Black",sans-serif;text-transform:uppercase;font-weight:400}
+.series{color:var(--muted);text-transform:uppercase}
+.foot{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-top:auto;padding-top:12px}
+.count{display:flex;align-items:baseline;gap:8px;color:var(--orange)}
+.count strong{font:400 34px/1 "Archivo Black",sans-serif}
+.count span{text-transform:uppercase}
+.hint{border:2px solid var(--ink);padding:6px 12px;font-size:14px;text-transform:uppercase;white-space:nowrap}
+.hint::after{content:"Show tables +"}
+summary:hover .hint{background:var(--orange);border-color:var(--orange);color:var(--bg)}
+details[open] .hint::after{content:"Hide tables −"}
+details ul{padding:0 20px 18px}
+details li{border-top:1px solid var(--rule);padding:6px 0}
+.singles{columns:3 280px;column-gap:32px;counter-reset:n;padding-top:12px}
+.singles li{counter-increment:n;position:relative;break-inside:avoid;border-bottom:1px solid var(--rule);padding:10px 0 10px 48px}
+.singles li::before{content:counter(n,decimal-leading-zero);position:absolute;left:0;color:var(--orange)}
+.singles b{font-weight:500}
+.singles em{display:block;font-style:normal;font-size:13px;color:var(--orange)}
+.singles .gone b{color:var(--muted)}
+.none{padding-top:32px;color:var(--muted)}
+@media (max-width:600px){
+input{flex-basis:100%;border-bottom:3px solid var(--rule)}
+button{flex:1;border-left:0}
+button+button{border-left:3px solid var(--rule)}
 }
-li[hidden],.group[hidden],section[hidden]{display:none}
-#none{color:var(--muted);margin-top:32px}
-footer{border-top:1px solid var(--rim);background:rgb(0 0 0/.25);padding:24px 0 48px;color:var(--muted);font-size:.85rem}
+footer{border-top:3px solid var(--ink);padding-block:24px 48px;color:var(--muted);font-size:14px;text-align:center}
 </style>
 </head>
 <body>
-<header>
-<div class="wrap">
+<header class="wrap">
 <h1>Legends 4KP Table List</h1>
-<p><strong>{{SINGLES}} single tables</strong> and <strong>{{PACKS}} packs</strong> in AtGames' package feed, as of {{DATE}}.</p>
-</div>
+<p>Pinball releases in AtGames' package feed, as of {{DATE}}.</p>
 </header>
-<div class="bar"><div class="wrap"><input id="q" type="search" placeholder="Search tables and packs" aria-label="Search tables and packs"></div></div>
-<main class="wrap">
-{{BODY}}
-<p id="none" hidden>No tables match your search.</p>
-</main>
-<footer><div class="wrap">Unofficial fan list, not affiliated with AtGames. Built-in tables may be missing.</div></footer>
+<div class="wrap">
+<div class="tools">
+<input id="q" type="search" placeholder="Search tables and packs" aria-label="Search tables and packs">
+<button data-tab="packs">Packs<i></i></button>
+<button data-tab="singles">Single tables<i></i></button>
+</div>
+</div>
+<main class="wrap" id="out"></main>
+<footer class="wrap">Unofficial fan list, not affiliated with AtGames. Built-in tables may be missing.</footer>
 <script>
-const q = document.getElementById("q"), none = document.getElementById("none");
-const norm = t => t.normalize("NFKD").toLowerCase().replace(/[^a-z0-9|]/g, "");
-q.addEventListener("input", () => {
-  const want = norm(q.value);
-  let total = 0;
-  for (const section of document.querySelectorAll("section")) {
-    let n = 0;
-    for (const group of section.querySelectorAll(".group")) {
-      let g = 0;
-      for (const li of group.querySelectorAll(":scope > ul > li")) {
-        li.hidden = !norm(li.dataset.s).includes(want);
-        // Open a pack when the match is one of its tables rather than its name.
-        const details = li.querySelector("details");
-        if (details) {
-          const [name, ...tables] = norm(li.dataset.s).split("|");
-          details.open = !!want && !name.includes(want) && tables.some(t => t.includes(want));
-        }
-        if (!li.hidden) g++;
-      }
-      group.hidden = !g;
-      n += g;
-    }
-    section.querySelector("h2 span").textContent = n;
-    section.hidden = !n;
-    total += n;
+const DATA = {{DATA}};
+const $ = s => document.querySelector(s);
+const norm = t => t.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
+const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let tab = "packs";
+
+function card(p, q) {
+  const head = `<b>${esc(p.n)}</b><span class="series">${esc(p.s)}</span>`;
+  if (!p.t.length) return `<div class="card"><div class="head">${head}<span class="foot">Tables not listed yet</span></div></div>`;
+  // Open a pack when the search matched one of its tables rather than its name.
+  const open = q && !norm(p.n).includes(q) ? " open" : "";
+  return `<details class="card"${open}><summary class="head">${head}<span class="foot">` +
+    `<span class="count"><strong>${p.t.length}</strong><span>tables</span></span><span class="hint"></span></span></summary>` +
+    `<ul>${p.t.map(t => `<li>${esc(t)}</li>`).join("")}</ul></details>`;
+}
+
+function render() {
+  const q = norm($("#q").value);
+  const hit = {
+    packs: DATA.packs.filter(p => [p.n, ...p.t].some(v => norm(v).includes(q))),
+    singles: DATA.singles.filter(s => norm(s.n).includes(q))
+  };
+  for (const b of document.querySelectorAll("[data-tab]")) {
+    b.setAttribute("aria-pressed", b.dataset.tab === tab);
+    b.querySelector("i").textContent = hit[b.dataset.tab].length;
   }
-  none.hidden = total > 0;
-});
+  const list = hit[tab];
+  $("#out").innerHTML = !list.length ? '<p class="none">Nothing matches on this tab. Try the other one or a shorter search.</p>'
+    : tab === "packs" ? `<div class="packs">${list.map(p => card(p, q)).join("")}</div>`
+    : `<ol class="singles">${list.map(s => `<li${s.x ? ' class="gone"' : ""}><b>${esc(s.n)}</b>` +
+        `${s.x ? "<em>No longer available (Removed Due To Licensing)</em>" : ""}</li>`).join("")}</ol>`;
+}
+
+$("#q").addEventListener("input", render);
+for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => { tab = b.dataset.tab; render(); });
+render();
 </script>
 </body>
 </html>
