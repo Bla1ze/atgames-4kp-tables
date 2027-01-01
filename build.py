@@ -1,20 +1,11 @@
 #!/usr/bin/env python3
-"""Rebuild index.html from AtGames' package feed and the atgames.us product list."""
+"""Rebuild index.html from AtGames' package feed."""
 import datetime, html, json, re, time, unicodedata, urllib.error, urllib.request
 
 FEED = "https://pinballtables.pages.dev/api/packages"
-SHOP = "https://www.atgames.us/products.json?limit=250&page={}"
 
-# The feed marks these unreleased, so they are added by hand and shown without a link.
+# The feed marks these unreleased, so they are added by hand.
 REMOVED = ["Williams™ Pinball: World Cup Soccer", "MY LITTLE PONY Pinball"]
-
-# HD store titles that differ from the feed's name, by store handle.
-ALIASES = {
-    "dinosaur-dynasty-3-sky-titans-for-legends-pinball-hd-and-legends-pinball-micro-hd-only": "Dinosaur Dynasty 3",
-    "1776-american-revolution-pack-for-legends-pinball-hd-and-legends-pinball-micro-hd-only": "1776 American Revolution",
-    "american-moments-pinball-bundle-14-tables-for-legends-pinball-hd-and-legends-pinball-micro-hd-only": "American Moments – 14 Tables",
-}
-
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 table-list"})
@@ -33,7 +24,7 @@ def clean(name):
 
 
 def key(name):
-    """Reduce a feed name or a store title to the same comparable form."""
+    """Reduce a name to a comparable form, so duplicates merge."""
     s = re.sub(r"<[^>]+>|\([^)]*\)|[™®©]", " ", name)
     s = unicodedata.normalize("NFKD", s).lower().replace("’", "").replace("'", "")
     s = re.sub(r"\b(preorder|legends (single|mini)( premium)? pack|single pack)\b", " ", s)
@@ -60,46 +51,13 @@ def releases():
     return rows, packs
 
 
-def store_links():
-    links, hd, buyable = {}, {}, set()
-    for page in range(1, 20):
-        products = get(SHOP.format(page))["products"]
-        for p in products:
-            handle, title = p["handle"], p["title"]
-            # Hardware, art and plans are not tables.
-            if "cabinet" in title.lower() or re.match(r"(Legends Pinball|AtGames|FX |Topper|SSF|Reservation|Arcade|Leg )", title):
-                continue
-            url = "https://www.atgames.us/products/" + handle
-            is_4k = re.search(r"l4k|lk4|4k-only|4k-pinball-only", handle) or "4K™ Pinball ONLY" in title
-            if not is_4k:
-                # Kept apart: used only where there is no 4K listing, and labeled on the page.
-                if re.search(r"legends-(pinball-)?hd", handle):
-                    hd[key(ALIASES.get(handle, title))] = url
-                    if any(v["available"] for v in p["variants"]):
-                        buyable.add(url)
-                continue
-            k = key(title)
-            if handle.startswith("zaccaria-pinball-pack-"):
-                k = key("Legends 4K Pinball Pack " + re.search(r"pack-(\d+)", handle)[1])
-            links[k] = url
-            if any(v["available"] for v in p["variants"]):
-                buyable.add(url)
-        if len(products) < 250:
-            break
-    return links, hd, buyable
-
-
 def main():
     rows, packs = releases()
-    links, hd, buyable = store_links()
-    hd_only = {k for k in hd if k in rows and k not in links}
-    links.update({k: hd[k] for k in hd_only})
     removed = {key(name) for name in REMOVED}
     for name in REMOVED:
         rows[key(name)] = name
-        links.pop(key(name), None)
-    if len(rows) < 100 or not links:
-        raise SystemExit("A source returned too little data; index.html was left alone.")
+    if len(rows) < 100:
+        raise SystemExit("The feed returned too little data; index.html was left alone.")
 
     def natural(k):
         return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", rows[k].lower())]
@@ -108,11 +66,7 @@ def main():
         name = html.escape(rows[k])
         if k in removed:
             return f'<li class="gone">{name}<small>No longer available (Removed Due To Licensing)</small></li>'
-        if k in hd_only:
-            return f'<li class="lit hd"><a href="{html.escape(links[k])}">{name}</a><small>HD listing</small></li>'
-        if k in links:
-            return f'<li class="lit"><a href="{html.escape(links[k])}">{name}</a></li>'
-        return f"<li>{name}</li>"
+        return f'<li class="lit">{name}</li>'
 
     def section(ident, title, keys, by_letter):
         groups = {}
@@ -130,15 +84,9 @@ def main():
 
     body = section("packs", "Multi-table packs", packs, False) + section("singles", "Single titles", set(rows) - packs, True)
     today = datetime.date.today()
-    linked = sum(k in links for k in rows)
-    n = sum(links[k] in buyable for k in rows if k in links)
-    stock = f"{n or 'none'} of the {linked} linked listings {'was' if n < 2 else 'were'}"
-    page = TEMPLATE.replace("{{STOCK}}", stock).replace("{{BODY}}", body).replace("{{SINGLES}}", reels(len(rows) - len(packs))).replace("{{PACKS}}", reels(len(packs))).replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}")
+    page = TEMPLATE.replace("{{BODY}}", body).replace("{{SINGLES}}", reels(len(rows) - len(packs))).replace("{{PACKS}}", reels(len(packs))).replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}")
     open("index.html", "w", encoding="utf-8").write(page)
-    print(f"{len(packs)} packs, {len(rows) - len(packs)} singles, {linked} store links")
-    for k in sorted(packs - set(links)):
-        print("  pack without a link:", rows[k])
-    print("  unused 4K store listings:", sorted(u.rsplit("/", 1)[1] for k, u in links.items() if k not in rows))
+    print(f"{len(packs)} packs, {len(rows) - len(packs)} singles")
 
 
 TEMPLATE = """<!doctype html>
@@ -174,11 +122,10 @@ fieldset label:has(:checked){border-color:var(--lamp);background:#222f70}
 fieldset label:has(:focus-visible),input[type=search]:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
 fieldset input{position:absolute;opacity:0;pointer-events:none}
 fieldset label::before,li::before{content:"";width:13px;height:13px;border-radius:50%;border:2px solid #56639f;flex:none}
-.f-lit::before,li.lit::before{border-color:#fff0b8;background:var(--lamp);box-shadow:0 0 9px 1px #ffc62e99}
+li.lit::before{border-color:#fff0b8;background:var(--lamp);box-shadow:0 0 9px 1px #ffc62e99}
 .f-gone::before,li.gone::before{border-color:#ffb3ad;background:var(--red)}
 .f-all::before{display:none}
 nav{display:flex;gap:18px}
-a{color:var(--ink)}
 nav a{color:var(--teal);font-weight:700}
 main{padding-top:8px;min-height:60vh}
 section{scroll-margin-top:130px}
@@ -190,9 +137,6 @@ h2 span{font:500 1.1rem "Barlow Semi Condensed",sans-serif;color:var(--dim)}
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:11px;padding:7px 2px;border-bottom:1px solid var(--rule);break-inside:avoid}
 li::before{translate:0 1px}
-li a{flex:1;text-underline-offset:3px;text-decoration-color:var(--lamp);font-weight:700}
-li a:hover{color:var(--lamp)}
-li.hd small{color:var(--teal);font-size:.9rem}
 li.gone{color:var(--dim)}
 li.gone small{flex-basis:100%;padding-left:24px;color:var(--red);font-size:.9rem}
 li[hidden],.group[hidden],section[hidden]{display:none}
@@ -207,7 +151,7 @@ footer p{max-width:44em;margin:6px 0}
 <header>
 <div class="wrap">
 <h1>Legends 4KP Table List</h1>
-<p>Every pinball release in AtGames' package feed for the Legends 4KP and HDP, as of {{DATE}}.</p>
+<p>Every pinball release in AtGames' package feed for the Legends 4KP, as of {{DATE}}.</p>
 <div class="score">
 <div>{{SINGLES}} single titles</div>
 <div>{{PACKS}} multi-table packs</div>
@@ -219,7 +163,6 @@ footer p{max-width:44em;margin:6px 0}
 <input id="q" type="search" placeholder="Search tables and packs" aria-label="Search tables and packs">
 <fieldset aria-label="Show">
 <label class="f-all"><input type="radio" name="f" value="" checked>All</label>
-<label class="f-lit"><input type="radio" name="f" value="lit">Store link</label>
 <label class="f-gone"><input type="radio" name="f" value="gone">Removed</label>
 </fieldset>
 <nav><a href="#packs">Packs</a><a href="#singles">Singles</a></nav>
@@ -231,7 +174,7 @@ footer p{max-width:44em;margin:6px 0}
 </main>
 <footer>
 <div class="wrap">
-<p>A lit lamp means there is an atgames.us listing. "HD listing" means the only one found is sold for Legends Pinball HD and Micro HD. When this page was built, {{STOCK}} marked available to buy on the web store.</p>
+<p>A red lamp means the table is no longer available.</p>
 <p>Unofficial fan list, not affiliated with AtGames. Pack contents are not listed, and built-in tables may be missing.</p>
 </div>
 </footer>
