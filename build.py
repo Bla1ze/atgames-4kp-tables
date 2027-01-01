@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Rebuild index.html from AtGames' package feed."""
-import datetime, html, json, re, time, unicodedata, urllib.error, urllib.request
+import datetime, html, json, os, re, time, unicodedata, urllib.error, urllib.request
 
 FEED = "https://pinballtables.pages.dev/api/packages"
 
@@ -95,6 +95,11 @@ def main():
 
     today = datetime.date.today()
     page = TEMPLATE.replace("{{BODY}}", body).replace("{{SINGLES}}", str(singles)).replace("{{PACKS}}", str(len(packs))).replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}")
+    # A new date alone is not a change, so "as of" stays the day the list last changed.
+    dateless = lambda text: re.sub(r"as of \w+ \d+, \d{4}", "", text)
+    if os.path.exists("index.html") and dateless(open("index.html", encoding="utf-8").read()) == dateless(page):
+        print("No change.")
+        return
     open("index.html", "w", encoding="utf-8").write(page)
     print(f"{len(packs)} packs, {singles} singles")
 
