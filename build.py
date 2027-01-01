@@ -59,34 +59,56 @@ def main():
     if len(rows) < 100:
         raise SystemExit("The feed returned too little data; index.html was left alone.")
 
-    def natural(k):
-        return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", rows[k].lower())]
+    def natural(text):
+        return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text.lower())]
 
-    def item(k):
+    def row(k):
         name = html.escape(rows[k])
-        if k in removed:
-            return f'<li class="gone">{name}<small>No longer available (Removed Due To Licensing)</small></li>'
-        return f'<li class="lit">{name}</li>'
+        gone = k in removed
+        note = "<small>No longer available (Removed Due To Licensing)</small>" if gone else ""
+        cls = ' class="gone"' if gone else ""
+        return f'<li{cls} data-s="{name}"><b>{name}</b>{note}</li>'
 
-    def section(ident, title, keys, by_letter):
-        groups = {}
-        for k in sorted(keys, key=natural):
-            first = rows[k][0].upper()
-            groups.setdefault((first if first.isalpha() else "#") if by_letter else "", []).append(item(k))
-        out = "".join(
-            '<div class="group">' + (f"<h3>{g}</h3>" if g else "") + f'<ul>{"".join(v)}</ul></div>'
-            for g, v in groups.items())
-        cls = "letters" if by_letter else "packs"
-        return f'<section id="{ident}"><h2>{title} <span></span></h2><div class="{cls}">{out}</div></section>'
+    def tile(name):
+        label, colors = next(((s, c) for s, pattern, c in SERIES if re.search(pattern, name)), ("Pinball pack", "#4b5b78,#2b3448"))
+        a, b = colors.split(",")
+        return (f'<li data-s="{html.escape(name)}" style="--a:{a}"><em aria-hidden="true">{label[0]}</em>'
+                f'<span><b>{html.escape(name)}</b><small>{label}</small></span></li>')
 
-    def reels(n):
-        return f'<span class="reels" aria-hidden="true">{"".join(f"<i>{d}</i>" for d in str(n))}</span><span class="sr">{n}</span>'
+    letters = {}
+    for k in sorted(set(rows) - packs, key=lambda k: natural(rows[k])):
+        first = rows[k][0].upper()
+        letters.setdefault(first if first.isalpha() else "#", []).append(row(k))
 
-    body = section("packs", "Multi-table packs", packs, False) + section("singles", "Single titles", set(rows) - packs, True)
+    def group(label, items):
+        return f'<div class="group"><h3>{label}</h3><ul>{"".join(items)}</ul></div>'
+
+    order = [s for s, _, _ in SERIES]
+    def by_series(k):
+        return next((i for i, (_, p, _) in enumerate(SERIES) if re.search(p, rows[k])), len(order)), natural(rows[k])
+
+    singles = len(rows) - len(packs)
+    body = (f'<section id="packs"><h2>Packs <span>{len(packs)}</span></h2><div class="group"><ul class="tiles">'
+            + "".join(tile(rows[k]) for k in sorted(packs, key=by_series)) + "</ul></div></section>"
+            f'<section id="singles"><h2>Single tables <span>{singles}</span></h2>'
+            + "".join(group(letter, items) for letter, items in letters.items()) + "</section>")
+
     today = datetime.date.today()
-    page = TEMPLATE.replace("{{BODY}}", body).replace("{{SINGLES}}", reels(len(rows) - len(packs))).replace("{{PACKS}}", reels(len(packs))).replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}")
+    page = TEMPLATE.replace("{{BODY}}", body).replace("{{SINGLES}}", str(singles)).replace("{{PACKS}}", str(len(packs))).replace("{{DATE}}", f"{today:%B} {today.day}, {today.year}")
     open("index.html", "w", encoding="utf-8").write(page)
-    print(f"{len(packs)} packs, {len(rows) - len(packs)} singles")
+    print(f"{len(packs)} packs, {singles} singles")
+
+
+# Pack tiles are colored and ordered by series.
+SERIES = [
+    ("Williams", r"Williams", "#b3262e,#6d1220"),
+    ("Legends 4K", r"Legends 4K", "#1f5fc4,#14306b"),
+    ("Gottlieb", r"Gottlieb", "#a4620d,#5e3406"),
+    ("TAITO", r"TAITO", "#c2410c,#7a1f0b"),
+    ("Natural History", r"Natural History", "#1d7a52,#0d442f"),
+    ("Dr. Seuss", r"Seuss", "#0f7c94,#0a4456"),
+    ("Licensed", r"Universal|Jurassic|DreamWorks|South Park|Star Trek|Tomb Raider|Godzilla|Gearbox", "#6b3fb5,#35206b"),
+]
 
 
 TEMPLATE = """<!doctype html>
@@ -96,113 +118,85 @@ TEMPLATE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Legends 4KP Table List</title>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;700&family=Shrikhand&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800&display=swap">
 <style>
-:root{color-scheme:dark;--glass:#17245c;--deep:#0d1540;--ink:#f3f5ff;--dim:#a9b3e0;--lamp:#ffc62e;--red:#ff5d52;--teal:#3fd0bd;--rule:#2d3b7d}
+:root{color-scheme:dark;--card:rgb(255 255 255/.09);--rim:rgb(255 255 255/.18);--muted:#c3cbdd}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--glass);color:var(--ink);font:500 17px/1.4 "Barlow Semi Condensed",system-ui,sans-serif}
+body{margin:0;background:#0c0e14;color:#fff;font:600 15px/1.4 Inter,system-ui,sans-serif}
+body::before{content:"";position:fixed;inset:-80px;z-index:-1;filter:blur(70px);background:
+ radial-gradient(40% 38% at 12% 8%,#3f6fd1,transparent 70%),
+ radial-gradient(36% 40% at 90% 22%,#8a4fd0,transparent 70%),
+ radial-gradient(45% 40% at 70% 92%,#c2466e,transparent 70%),
+ radial-gradient(40% 40% at 8% 80%,#17807f,transparent 70%),
+ linear-gradient(#1e2230,#0a0c12)}
 .wrap{max-width:1120px;margin:auto;padding:0 24px}
-header{position:relative;overflow:hidden;background:var(--deep);text-align:center;padding:64px 0 44px;border-bottom:6px solid var(--lamp);box-shadow:0 12px 0 var(--red)}
-header::before{content:"";position:absolute;left:50%;top:100%;width:2400px;height:2400px;translate:-50% -50%;background:repeating-conic-gradient(#1b2a6b 0 5deg,transparent 5deg 10deg)}
-header .wrap{position:relative}
-h1{text-wrap:balance;font:400 clamp(2.6rem,8vw,5.4rem)/1.05 Shrikhand,Georgia,serif;margin:0;color:var(--lamp);text-shadow:3px 3px 0 var(--red),6px 6px 0 #05092a}
-header p{margin:18px auto 0;max-width:34em;font-size:1.2rem}
-.score{display:flex;justify-content:center;gap:40px;flex-wrap:wrap;margin-top:30px}
-.score div{display:flex;flex-direction:column;align-items:center;gap:8px}
-.reels{display:flex;gap:4px;padding:7px;background:#05092a;border:2px solid var(--lamp);border-radius:10px}
-.reels i{font:700 2.4rem/1 "Barlow Semi Condensed",sans-serif;width:1.35em;padding:.2em 0;border-radius:4px;color:#141414;background:linear-gradient(#8d8a80,#fffdf4 35% 65%,#8d8a80)}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.bar{position:sticky;top:0;z-index:2;background:var(--deep);border-bottom:1px solid var(--rule);margin-top:12px}
-.bar .wrap{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;padding-block:12px}
-input[type=search]{flex:1;min-width:220px;font:inherit;padding:9px 16px;border:2px solid var(--rule);border-radius:99px;background:#05092a;color:inherit}
-fieldset{border:0;margin:0;padding:0;display:flex;gap:6px;flex-wrap:wrap}
-fieldset label{cursor:pointer;padding:6px 14px 6px 10px;border:2px solid var(--rule);border-radius:99px;display:flex;align-items:center;gap:8px}
-fieldset label:has(:checked){border-color:var(--lamp);background:#222f70}
-fieldset label:has(:focus-visible),input[type=search]:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
-fieldset input{position:absolute;opacity:0;pointer-events:none}
-fieldset label::before,li::before{content:"";width:13px;height:13px;border-radius:50%;border:2px solid #56639f;flex:none}
-li.lit::before{border-color:#fff0b8;background:var(--lamp);box-shadow:0 0 9px 1px #ffc62e99}
-.f-gone::before,li.gone::before{border-color:#ffb3ad;background:var(--red)}
-.f-all::before{display:none}
-nav{display:flex;gap:18px}
-nav a{color:var(--teal);font-weight:700}
-main{padding-top:8px;min-height:60vh}
-section{scroll-margin-top:130px}
-h2{font:400 2rem/1.2 Shrikhand,Georgia,serif;margin:40px 0 18px}
-h2 span{font:500 1.1rem "Barlow Semi Condensed",sans-serif;color:var(--dim)}
-.packs ul{columns:3 280px;column-gap:36px}
-.letters{columns:3 280px;column-gap:36px}
-.group h3{font:400 2.1rem/1 Shrikhand,Georgia,serif;color:var(--teal);margin:0 0 4px;padding:14px 0 6px;border-bottom:3px solid var(--teal);break-after:avoid}
-ul{list-style:none;margin:0;padding:0}
-li{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:11px;padding:7px 2px;border-bottom:1px solid var(--rule);break-inside:avoid}
-li::before{translate:0 1px}
-li.gone{color:var(--dim)}
-li.gone small{flex-basis:100%;padding-left:24px;color:var(--red);font-size:.9rem}
+header{padding:56px 0 20px}
+h1{margin:0;font-weight:800;font-size:clamp(2.1rem,5.5vw,3.4rem);line-height:1.1;letter-spacing:-.025em}
+header p{margin:10px 0 0;color:var(--muted)}
+header strong{color:#fff}
+.bar{position:sticky;top:0;z-index:2;padding:12px 0}
+input{width:100%;font:inherit;padding:14px 22px;border:1px solid var(--rim);border-radius:99px;background:rgb(30 34 48/.55);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop-filter:blur(24px) saturate(1.4);color:#fff;box-shadow:0 10px 30px rgb(0 0 0/.3)}
+input::placeholder{color:var(--muted)}
+input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+main{padding-bottom:40px;min-height:60vh}
+h2{font-weight:800;font-size:1.5rem;letter-spacing:-.015em;margin:36px 0 14px}
+h2 span{margin-left:8px;color:var(--muted);font-weight:600;font-size:1rem}
+h3{font-weight:800;font-size:1.05rem;margin:24px 0 10px;padding-left:4px;color:var(--muted)}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+li{background:var(--card);border:1px solid var(--rim);border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+li b{font-weight:600;font-size:1rem}
+.tiles li{flex-direction:row;align-items:center;gap:14px;padding:14px}
+.tiles em{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;font:800 1.25rem Inter,sans-serif;background:color-mix(in srgb,var(--a) 70%,transparent);border:1px solid var(--rim)}
+.tiles span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tiles small{color:var(--muted);font-size:.8rem}
+li.gone{background:rgb(0 0 0/.22);border-style:dashed}
+li.gone b{color:var(--muted)}
+li.gone small{color:#ff8a96;font-size:.8rem}
+@media (hover:hover){
+ li:not(.gone):hover{background:rgb(255 255 255/.9);color:#121418;box-shadow:0 0 28px rgb(255 255 255/.25)}
+ .tiles li:hover em{background:var(--a);color:#fff}
+ .tiles li:hover small{color:#4a5060}
+}
 li[hidden],.group[hidden],section[hidden]{display:none}
-#none{margin:48px 0;font-size:1.2rem}
-footer{margin-top:56px;padding-block:28px 48px;color:var(--dim);font-size:.95rem;border-top:6px solid var(--red)}
-footer p{max-width:44em;margin:6px 0}
-@media (max-width:600px){header{padding-top:40px}.bar{position:static}}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+#none{color:var(--muted);margin-top:32px}
+footer{border-top:1px solid var(--rim);background:rgb(0 0 0/.25);padding:24px 0 48px;color:var(--muted);font-size:.85rem}
 </style>
 </head>
 <body>
 <header>
 <div class="wrap">
 <h1>Legends 4KP Table List</h1>
-<p>Every pinball release in AtGames' package feed for the Legends 4KP, as of {{DATE}}.</p>
-<div class="score">
-<div>{{SINGLES}} single titles</div>
-<div>{{PACKS}} multi-table packs</div>
-</div>
+<p><strong>{{SINGLES}} single tables</strong> and <strong>{{PACKS}} packs</strong> in AtGames' package feed, as of {{DATE}}.</p>
 </div>
 </header>
-<div class="bar">
-<div class="wrap">
-<input id="q" type="search" placeholder="Search tables and packs" aria-label="Search tables and packs">
-<fieldset aria-label="Show">
-<label class="f-all"><input type="radio" name="f" value="" checked>All</label>
-<label class="f-gone"><input type="radio" name="f" value="gone">Removed</label>
-</fieldset>
-<nav><a href="#packs">Packs</a><a href="#singles">Singles</a></nav>
-</div>
-</div>
+<div class="bar"><div class="wrap"><input id="q" type="search" placeholder="Search tables and packs" aria-label="Search tables and packs"></div></div>
 <main class="wrap">
 {{BODY}}
-<p id="none" hidden>No tables match. Try a shorter search or choose All.</p>
+<p id="none" hidden>No tables match your search.</p>
 </main>
-<footer>
-<div class="wrap">
-<p>A red lamp means the table is no longer available.</p>
-<p>Unofficial fan list, not affiliated with AtGames. Pack contents are not listed, and built-in tables may be missing.</p>
-</div>
-</footer>
+<footer><div class="wrap">Unofficial fan list, not affiliated with AtGames. Pack contents are not listed, and built-in tables may be missing.</div></footer>
 <script>
 const q = document.getElementById("q"), none = document.getElementById("none");
-const norm = t => t.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
-function filter() {
-  const want = document.querySelector("[name=f]:checked").value;
+const norm = t => t.normalize("NFKD").toLowerCase().replace(/[^a-z0-9|]/g, "");
+q.addEventListener("input", () => {
+  const want = norm(q.value);
   let total = 0;
   for (const section of document.querySelectorAll("section")) {
     let n = 0;
     for (const group of section.querySelectorAll(".group")) {
       let g = 0;
       for (const li of group.querySelectorAll("li")) {
-        li.hidden = !norm(li.firstChild.textContent).includes(norm(q.value)) || (want && !li.classList.contains(want));
+        li.hidden = !norm(li.dataset.s).includes(want);
         if (!li.hidden) g++;
       }
       group.hidden = !g;
       n += g;
     }
-    section.querySelector("h2 span").textContent = n;
     section.hidden = !n;
     total += n;
   }
   none.hidden = total > 0;
-}
-document.addEventListener("input", filter);
-filter();
+});
 </script>
 </body>
 </html>
